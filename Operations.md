@@ -1,10 +1,12 @@
-# Эксплуатация и развёртывание
+# Deployment and operations
 
-Для разработки используйте Linux, Python 3.12 или 3.13 и Node.js 22. Для установки с готовой панелью репозиторий содержит многослойную Docker-сборку и Compose. [Установка для разработки](Quick-Start) · [Архитектура](Architecture)
+[Читать по-русски](RU-Operations)
 
-## Запуск Docker Compose
+Use Linux, Python 3.12 or 3.13, and Node.js 22.12 or later on the Node 22 line for development. The repository provides a multi-stage Docker build and a Compose configuration that serve the compiled dashboard and API together. [Development setup](Quick-Start) · [Architecture](Architecture)
 
-В корне репозитория с установленным Docker Compose v2 выполните команды в Bash. Сохраните токен через штатное хранилище секретов, если контейнер будет использоваться после окончания сеанса.
+## Run with Docker Compose
+
+Install Docker Compose v2 and run these Bash commands at the repository root. For a persistent deployment, supply the token from your secret manager and keep it available to the service across restarts.
 
 ```bash
 export FLAKY_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
@@ -14,34 +16,36 @@ curl --fail-with-body -sS http://127.0.0.1:8001/health
 curl --fail-with-body -sS http://127.0.0.1:8001/ready
 ```
 
-Откройте панель на `http://127.0.0.1:8001` и введите токен в **API access token**. API и панель используют один origin. Контейнер запускает приложение на порту `8000` и публикует хостовый порт `8001` только на loopback. При конфликте порта задайте свободный loopback-порт в своей Compose-конфигурации, сохранив внутренний порт `8000`. Панели в режиме Vite нужен соответствующий прокси `/api` на порт сервера.
+Open `http://127.0.0.1:8001` and enter the token under **API access token**. The dashboard and API share an origin. The container listens on port `8000` and Compose publishes it to host loopback on `8001`. If that host port is in use, choose a free loopback port in your Compose configuration and keep the container port at `8000`. For a separate development dashboard, point the Vite `/api` proxy at the API's actual address.
 
-Compose использует именованный том `detector-data` для `/app/data/evidence.db`, запускает образ от непривилегированного пользователя с корневой ФС только на чтение, отдельным `tmpfs` для `/tmp`, лимитами памяти и PID и сброшенными Linux capabilities. `docker compose stop` останавливает сервис с сохранением тома. `docker compose down -v` удаляет том и данные, поэтому используйте эту команду только для намеренного очищения установки.
+Compose uses the `detector-data` volume for `/app/data/evidence.db`. The service runs as an unprivileged user with a read-only root filesystem, a `tmpfs` for `/tmp`, memory and PID limits, and all Linux capabilities dropped. `docker compose stop` stops the service and preserves the volume. Reserve `docker compose down -v` for deliberate removal of the volume and its data.
 
-Проверьте рабочий путь, отправив небольшой тест в анализ и запросив историю по `repo` с авторизованным токеном. `/health` сообщает версию процесса, `/ready` — состояние базового сервиса. Проверку БД, полного анализа и работоспособности опциональной модели выполняйте отдельно. [Примеры проверки API](API) · [Dockerfile](https://github.com/Artem7898/flakydetector/blob/main/Dockerfile)
+Check the complete path by analyzing a small test and requesting history for a `repo` with an authorized token. `/health` reports the product version and `/ready` reports core service readiness. Check database access, full analysis, and an optional model separately. [API smoke checks](API) · [Dockerfile](https://github.com/Artem7898/flakydetector/blob/main/Dockerfile)
 
-## Профили и настройки
+## Profiles and settings
 
-| Переменная | Назначение | По умолчанию |
+| Variable | Purpose | Default |
 | --- | --- | --- |
-| `FLAKY_PROFILE` | `local` доверяет loopback-оператору при отсутствии токенов. `shared` требует явного разрешения удалённой привязки и настроенной аутентификации. | `local` |
-| `FLAKY_ALLOW_REMOTE` | Значение `1` разрешает shared-профиль. Для привязки к внешнему адресу через лаунчер передайте также `--allow-remote`. | `0` |
-| `FLAKY_API_TOKEN` | Токен оператора с полным набором разрешений для workspace `local`. В shared-профиле нужно от 32 символов. | Пусто |
-| `FLAKY_CREDENTIALS_FILE` | Путь к JSON с токенами в форме SHA-256 и разрешениями. Флаг `--credentials-file` задаёт файл для лаунчера. | Пусто |
-| `FLAKY_EVIDENCE_DB` | Путь к SQLite. Нужен доступ на запись к файлу и каталогу. Флаг лаунчера `--evidence-db` имеет приоритет над переменной. | Пусто |
-| `FLAKY_SOURCE_MODE` | `disabled` или `redacted`. Можно задать через `--source-mode`. | `disabled` |
-| `FLAKY_SOURCE_TTL_SECONDS` | Срок действия разрешения на просмотр исходника. | 300 |
-| `FLAKY_TIMEOUT_SECONDS` | Жёсткий таймаут анализа по часам. | 30 с |
-| `FLAKY_WORKER_CPU_SECONDS` | Лимит процессорного времени процесса анализа. | 20 с |
-| `FLAKY_WORKER_MEMORY_MB` | Предел адресного пространства дочернего процесса. | 1024 МиБ |
-| `FLAKY_MODEL_PATH` | Путь к проверенному совместимому артефакту модели. Правила работают и при пустом значении. | Пусто |
-| `FLAKY_RAG_PATH` | Путь для опционального индекса. HTTP-маршрут поиска в текущей версии отключён. | Пусто |
+| `FLAKY_PROFILE` | `local` trusts loopback operators when no credentials are configured. `shared` requires explicit remote opt-in and authentication. | `local` |
+| `FLAKY_ALLOW_REMOTE` | Set to `1` to allow shared mode. To bind the supported launcher to an external address, also pass `--allow-remote`. | `0` |
+| `FLAKY_API_TOKEN` | Operator token with full permissions for the `local` workspace. Shared mode requires at least 32 characters. | Unset |
+| `FLAKY_CREDENTIALS_FILE` | Path to a JSON file containing SHA-256 token digests and grants. The launcher accepts `--credentials-file`. | Unset |
+| `FLAKY_EVIDENCE_DB` | Path to SQLite. The service needs access to write both the file and its directory. `--evidence-db` overrides the variable. | Unset |
+| `FLAKY_SOURCE_MODE` | `disabled` or `redacted`. The launcher accepts `--source-mode`. | `disabled` |
+| `FLAKY_SOURCE_TTL_SECONDS` | Validity period for a source-view grant. | 300 s |
+| `FLAKY_TIMEOUT_SECONDS` | Hard wall-clock limit for analysis. | 30 s |
+| `FLAKY_WORKER_CPU_SECONDS` | CPU time limit for the analysis process. | 20 s |
+| `FLAKY_WORKER_MEMORY_MB` | Address-space limit for the analysis process. | 1,024 MiB |
+| `FLAKY_MODEL_PATH` | Path to a reviewed, compatible model artifact. Static rules also work without a model. | Unset |
+| `FLAKY_RAG_PATH` | Path for an optional index. Shared HTTP retrieval is disabled. | Unset |
 
-Для общего доступа используйте один workspace на экземпляр, ограниченные токены для отдельных клиентов, TLS на входном прокси и ограничения на размер запроса, частоту, параллельность и время загрузки. Для удалённой браузерной панели проверьте Origin запросов на запись. По умолчанию разрешены локальные Vite-origin и origin, совпадающий с базовым URL запроса, как его видит приложение. Поддерживаемый лаунчер отключает доверие к forwarded-заголовкам. Для дополнительного браузерного origin задайте точные значения через `Settings.cors_origins` в своей интеграции ASGI. Проверяйте этот сценарий с фактическим TLS-терминатором и браузером. [Профили доступа и обработка данных](Security-and-Data)
+Use one workspace per shared instance, distinct scoped tokens for clients, and TLS at the ingress. Configure ingress limits for request rate, concurrency, body size, and upload time. Each API process admits four body-bearing requests at once and allows 30 seconds for each body to arrive. Analysis workers have separate limits.
 
-## Резервное копирование и обновление
+For a dashboard on another origin, set the exact allowed origins through `Settings.cors_origins` in your ASGI integration and test with the actual browser and TLS terminator. The defaults list local Vite origins. The application also accepts POST Origins that match the request's base URL as the application sees it. The supported launcher disables trust in forwarded headers. CORS preflight validates the browser request policy and the subsequent API call authenticates separately. [Security profiles and data handling](Security-and-Data)
 
-SQLite использует WAL. Для живой базы сделайте согласованную копию API резервного копирования SQLite. Запустите пример на машине и под учётной записью, где доступен файл базы. Создайте заранее каталог для резервных копий с ограниченным доступом.
+## Back up and upgrade
+
+SQLite uses WAL. Use SQLite's backup API to get a consistent copy of a live database. Run this example where the database is accessible and create the restricted backup directory beforehand.
 
 ```bash
 umask 077
@@ -62,22 +66,25 @@ with closing(sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)) 
 PY
 ```
 
-Для базы в Compose том должен быть доступен операции резервного копирования. Для холодной копии остановите сервис и других писателей и сохраняйте согласованный набор SQLite-файлов. Проверьте восстановление на отдельном экземпляре. Храните настройки доступа и маршрутизации вместе с инструкцией восстановления, а значения секретов — в защищённом хранилище.
+For Compose, make the volume accessible to the backup process with appropriate permissions. For a cold backup, stop the service and other writers and preserve the consistent SQLite file set. Test recovery on a separate instance. Keep routing and access configuration with the recovery procedure and store secret values in the secret manager.
 
-Для обновления до 0.2.2 установите кандидата отдельно, проверьте совместимость панели и API, протестируйте авторизацию, историю, импорт, экспорт и выдачу исходников на копии данных. Существующие legacy-записи остаются в своей схеме. Для наблюдений с происхождением версии 4 собирайте новые прогоны. При смене семантики признаков обучайте и проверяйте новую модель на пересобранном наборе данных. Откатите панель, сервер, модель и совместимую копию базы согласованно. Сохраните новые события и аудит перед откатом. [Миграция 0.2.2](https://github.com/Artem7898/flakydetector/blob/main/docs/MIGRATION_0.2.2.md)
+Test an upgrade on a separate installation using a copy of the database. Verify dashboard and API compatibility, allowed and denied access, history, import, export, and source views. Reinstall from the lockfiles and use `docker compose build --no-cache` to fetch signed Debian updates during a clean rebuild. Review file permissions on existing databases and backups and assign distinct bearer tokens before restarting. When rolling back, restore compatible versions of the dashboard, server, model, and database together. Preserve newer events and audit records separately. [Migration to 0.2.3](https://github.com/Artem7898/flakydetector/blob/main/docs/MIGRATION_0.2.3.md) · [Security audit upgrade checklist](Security-Audit)
 
-## Диагностика
+If upgrading from a release before 0.2.2, legacy records stay in their original schema. Collect new test runs for provenance version 4. If model feature semantics changed, regenerate the reviewed dataset and train and evaluate a compatible model before enabling it. [Migration to 0.2.2](https://github.com/Artem7898/flakydetector/blob/main/docs/MIGRATION_0.2.2.md)
 
-| Симптом | Что проверить |
+## Troubleshooting
+
+| Symptom | What to check |
 | --- | --- |
-| Сервис не запускается | В `docker compose ps` проверьте состояние контейнера. `docker compose logs --tail 100 backend` покажет ошибки запуска. Проверьте наличие токена, длину, читаемость файла разрешений и конфликт порта. |
-| Панель открывается, запросы к API не проходят | Сверьте порт прокси Vite и порт сервера. Проверьте `/health` напрямую и `/api/docs` через панель. После обновления пересоберите образ или перезапустите Vite и перезагрузите страницу. |
-| 401 или 403 | Проверьте Bearer-токен, запрошенный workspace, разрешения и Origin. После ротации токенов перезапустите сервис и повторно введите токен в панели. |
-| История отвечает 503 | Настройте `--evidence-db` или `FLAKY_EVIDENCE_DB`. Для пустой доступной базы `GET /api/v1/events?repo=example` возвращает пустой массив событий. |
-| База недоступна или заблокирована | Проверьте путь, права на каталог, том, место на диске и конкурирующих писателей SQLite. Сохраните копию до любых восстановительных действий. |
-| Анализ отвечает 503 | При `Analysis capacity exhausted` уменьшите параллелизм и повторите запрос с задержкой. Сервис выделяет до двух процессов анализа на экземпляр. |
-| Анализ отвечает 504 или завершился частично | Сократите набор файлов, сохранив нужные `conftest.py`. Проверьте диагностику, признаки истощения лимитов и параметры процесса. Повышайте лимиты только с учётом памяти хоста и контейнера. |
-| Возвращается `Optional model unavailable` | Проверьте наличие зависимости ML, совместимость модели и манифеста, доступность файлов и лимиты процесса. Анализ по правилам остаётся доступным. |
-| Мониторы отвечают 413 | История превысила 10 000 событий для воспроизведения. Выгрузите страницы и подготовьте отдельное ограниченное окно для локального отчёта. |
+| Service does not start | Inspect `docker compose ps` and `docker compose logs --tail 100 backend`. Verify token length, distinct values for operator and scoped grants, credential-file readability, and host port availability. |
+| Dashboard loads but API requests fail | Match the Vite proxy target to the API port. Check `/health` directly and `/api/docs` through the dashboard origin. After an upgrade, rebuild the image or restart Vite and reload the page. |
+| 401 or 403 | Check the token, workspace, scopes, and Origin. After token rotation, restart the service and enter the new token in the dashboard. Obtain a fresh source view before exporting with the new token. |
+| 408 while uploading | The body did not arrive within 30 seconds. Check upload rate and ingress timeouts, or send smaller inputs. |
+| History returns 503 | Set `--evidence-db` or `FLAKY_EVIDENCE_DB`. An accessible empty database returns an empty event array from `GET /api/v1/events?repo=example`. |
+| Database is unavailable or locked | Check the path, directory permissions, volume, disk space, and concurrent SQLite writers. Create a backup before recovery work. |
+| Analysis returns 503 | Read the response to identify body admission or analysis capacity exhaustion. Reduce concurrency and retry with backoff. Each API process allows up to two analysis workers. |
+| Analysis returns 504 or a partial result | Reduce the input set and keep the relevant `conftest.py` files. Check diagnostics and worker limits. Size any changes for the host and container budgets. |
+| `Optional model unavailable` | Check that the ML dependencies are installed, the model and manifest are compatible, the files are readable, and worker limits fit the model. Static rule analysis remains available. |
+| Monitors or metrics return 413 | Replay exceeded 10,000 events or 4 MB of stored JSON. Follow the evidence cursor, export pages, and use a bounded offline window. Inspect legacy rows offline if a single row exceeds a page. |
 
-[Команды записи и обслуживания данных](CLI-and-Runtime) · [Проверки сборки и CI](Development-and-CI) · [Главная](Home)
+[CLI and runtime](CLI-and-Runtime) · [Development and CI](Development-and-CI) · [Home](Home)

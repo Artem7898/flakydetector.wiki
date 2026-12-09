@@ -1,66 +1,68 @@
-# Архитектура
+# Architecture
 
-FlakyDetector состоит из статического анализатора Python и контура событий выполнения. Веб-панель использует HTTP API для обоих. CLI статического анализа и CLI событий можно запускать без веб-сервера.
+[[Русский|RU-Architecture]]
+
+FlakyDetector combines a Python static analyzer with a system for collecting and evaluating pytest execution events. The web dashboard uses the HTTP API for both. The analysis CLI and execution-evidence CLI can run independently of the web server.
 
 ```mermaid
 flowchart LR
-    UI["React / Vite"] --> API["FastAPI"]
-    API --> Worker["ProcessSupervisor + Linux worker"]
-    SCAN["flakydetector CLI"] --> Rules["AnalyzeService"]
-    SCAN -->|"--isolated"| Worker
+    UI["React / Vite dashboard"] --> API["FastAPI"]
+    API --> Worker["ProcessSupervisor and Linux worker"]
+    Scan["flakydetector CLI"] --> Rules["AnalyzeService"]
+    Scan -->|"--isolated"| Worker
     Worker --> Rules
-    Rules --> Findings["Находки и диагностика"]
-    Findings --> Reports["JSON / SARIF / текст"]
-    API --> Store["Хранилище событий SQLite"]
-    Pytest["pytest + flaky-trail"] --> Ledger["Локальная база recorder"]
+    Rules --> Findings["Findings and diagnostics"]
+    Findings --> Reports["JSON / SARIF / text"]
+    API --> Store["SQLite event store"]
+    Pytest["pytest + flaky-trail"] --> Ledger["Local recorder database"]
     Ledger --> Evidence["flakydetector-evidence"]
     Evidence -->|"HTTP upload"| API
     Evidence -->|"JSONL export"| UI
-    Store --> Runtime["Мониторы, статистика и карантин"]
+    Store --> Runtime["Monitors, statistics, and quarantine"]
     Runtime --> API
 ```
 
-Пути в таблицах отсчитываются от корня репозитория. Python-модули расположены внутри `src/flakydetector/`.
+Python component paths below are relative to `src/flakydetector/`. The frontend lives in `dashboard_frontend/` at the repository root.
 
-## Разбор исходного кода
+## Static analysis
 
-| Компонент | Ответственность |
+| Component | Responsibility |
 | --- | --- |
-| `input.py` | Чтение допустимых входов, нормализация путей, ограничения на размеры и содержимое ZIP, диагностика неполного ввода |
-| `analyzer/` | Разбор AST, поиск статических кандидатов и паттернов, выборочная семантика вызовов и моков, разрешение поддерживаемых зависимостей фикстур |
-| `application.py` | Сводит паттерны AST, фикстуры и доступные аннотации журнала в `AnalysisResponse`. Разделяет результаты по тестам, общие находки и неатрибутированные сигналы |
-| `models/domain.py` | Типизированный контракт результатов, диагностик, мест в исходниках и находок |
-| `reporting/` | Каталог правил, идентификаторы находок, сравнение с доверенным baseline и преобразование в SARIF |
-| `security/` | Проверка прав доступа и подготовка представления ответа с учётом политики раскрытия исходников |
-| `classifier/` | Опциональный вектор признаков и совместимая модель CatBoost. Обычный анализ использует правила |
+| `input.py` | Reads supported inputs, normalizes paths, bounds ZIP size and contents, and reports input problems. |
+| `analyzer/` | Parses the abstract syntax tree (AST), finds test candidates and patterns, and resolves supported fixture dependencies. Selected checks reason about calls and mocks. |
+| `application.py` | Combines AST patterns, fixtures, and available log evidence into an `AnalysisResponse` containing per-test results, shared findings, and unattributed signals. |
+| `models/domain.py` | Defines typed contracts for results, diagnostic messages, locations, and findings. |
+| `reporting/` | Defines the rule catalog and finding identities, compares results against a trusted baseline, and emits SARIF. |
+| `security/` | Applies access and source-disclosure policies to analysis responses. |
+| `classifier/` | Defines the feature vector and loads optional compatible CatBoost models. Rules are the default analysis backend. |
 
-Анализатор строит приближённое представление исходников без импорта тестов и запуска pytest collection. Вложенность каталогов важна для разрешения `conftest.py`. Находка в общей фикстуре может относиться к нескольким тестам. Сводка уникальных находок и число статических кандидатов отвечают на разные вопросы.
+The analyzer approximates pytest's view of the tests by reading source files. It builds an AST without importing test modules or invoking pytest collection. Preserve relative paths so it can locate ancestor `conftest.py` files. A finding in a shared fixture may apply to several tests. The unique finding count measures distinct issues, while the candidate count measures test definitions identified from source.
 
-При сопоставлении текстового лога используется полный pytest node ID с путём и квалифицированным именем. Короткие или неоднозначные имена остаются неатрибутированными. Сопоставление параметризованного выполнения с определением в коде помогает исследовать исходник. Идентификатор отдельного выполнения остаётся в runtime-данных.
+Text logs are attributed by full pytest node ID, including the path and qualified name. Ambiguous names remain unattributed. Matching a parametrized execution to its source definition helps with code review. Runtime evidence retains the separate execution ID.
 
-Диагностика отражает неполный анализ, например синтаксическую ошибку или неразрешённую зависимость фикстуры. Анализ с опциональной моделью может вернуть ограниченный режим с правилами и пояснением, если совместимая модель недоступна. Динамические импорты, плагины pytest, произвольные цепочки вызовов и нестандартный collection выходят за границы точного статического разбора. [Каталог правил](https://github.com/Artem7898/flakydetector/blob/main/docs/RULES.md) · [Матрица возможностей](https://github.com/Artem7898/flakydetector/blob/main/docs/CAPABILITY_MATRIX.md)
+Diagnostics identify gaps in coverage, such as a syntax error or an unresolved fixture dependency. If analysis requests an incompatible or unavailable model, it can fall back to rules and report the reason. Dynamic imports, pytest plugins, arbitrary call chains, and custom collection can exceed what the analyzer resolves from source. [Rule catalog](https://github.com/Artem7898/flakydetector/blob/main/docs/RULES.md) · [Capability matrix](https://github.com/Artem7898/flakydetector/blob/main/docs/CAPABILITY_MATRIX.md)
 
-## Обработка HTTP-запроса
+## HTTP request handling
 
-1. `dashboard/main.py` собирает FastAPI, проводит проверки профиля, токена, источника запросов и размера тела. Маршруты в `dashboard/routes.py` проверяют права для выбранного workspace.
-2. `workers/supervisor.py` принимает до двух одновременных анализов на процесс сервера. Для каждого запускается отдельный Linux-процесс с ограниченным окружением и временным рабочим каталогом. `workers/child.py` применяет лимиты процессора, памяти и вывода. При превышении срока супервизор завершает группу процессов.
-3. Дочерний процесс возвращает сериализованный результат, а сервер применяет политику раскрытия перед отправкой ответа. Исходники отключены по умолчанию. В режиме `redacted` выдача фрагментов требует явного запроса и соответствующих прав.
+1. `dashboard/main.py` configures FastAPI and enforces profile, authentication, and origin checks before admitted uploads are buffered. Body buffering has separate concurrency, size, and time limits. Endpoints in `dashboard/routes.py` check the required scope and workspace grant.
+2. `workers/supervisor.py` accepts up to two concurrent analyses per server process. Each runs in a separate Linux process with a restricted environment and a temporary working directory. `workers/child.py` applies CPU and address-space limits. The supervisor bounds output and terminates the process group when the deadline is exceeded.
+3. The worker returns a structured result, and the API applies the source-disclosure policy before responding. In the default mode the worker omits source snapshots. In `redacted` mode the API requires an explicit request and the corresponding permissions before disclosing redacted source.
 
-Изоляция защищает время и ресурсы процесса. Доступ к файловой системе и сети следует ограничивать отдельно на уровне контейнера и инфраструктуры. Один экземпляр `shared` обслуживает одну рабочую область. [[Справочник API|API]] · [[Модель безопасности|Security-and-Data]]
+Process limits bound analysis resource use. Restrict filesystem and network access separately through the deployment. A `shared` instance serves one workspace. [[API reference|API]] · [[Security and data|Security-and-Data]]
 
-## Хранение и интерпретация событий
+## Execution evidence
 
-| Компонент | Ответственность |
+| Component | Responsibility |
 | --- | --- |
-| `pytest_flaky_trail/` | Опциональный плагин pytest. Фиксирует фазы и попытки запуска и сохраняет их в локальную базу |
-| `runtime/models.py`, `runtime/store.py` | Версионированные события, добавление и идемпотентный повтор, выявление конфликтующих событий, выборка по workspace и репозиторию |
-| `runtime/cli.py`, `runtime/upload.py` | Отчёты, экспорт JSONL, загрузка и обслуживание базы из командной строки |
-| `runtime/monitors.py` | Воспроизведение наблюдений из накопленных событий с учётом сопоставимости условий |
-| `governance/`, `intelligence/` | Политика карантина, история её изменений и аналитические метрики с явными знаменателями |
-| `dashboard_frontend/` | Формы анализа и импорта, представление находок, истории и ограничений доказательств |
+| `pytest_flaky_trail/` | Opt-in pytest plugin that records execution phases and attempts in a local database. |
+| `runtime/models.py`, `runtime/store.py` | Define versioned events, store them idempotently, detect conflicting duplicates, and read events by workspace and repository. |
+| `runtime/cli.py`, `runtime/upload.py` | Produce reports, export JSONL, upload events, and maintain the database. |
+| `runtime/monitors.py` | Replays observations from recorded events and takes the comparability of test conditions into account. |
+| `governance/`, `intelligence/` | Implement quarantine policy and lifecycle history, and compute metrics with defined denominators. |
+| `dashboard_frontend/` | Presents the analysis and import forms, findings, execution history, and evidence limitations. |
 
-Новый поток событий версионируется независимо от legacy ledger. Повторная передача одинакового события идемпотентна. Изменение содержимого под тем же идентификатором считается конфликтом. Храните рабочую область и имя репозитория в согласованном виде в recorder, API и панели.
+Runtime events have their own schema independently of the legacy ledger. Submitting the same event and content again leaves the stored event unchanged. The same identifier with different content is a conflict. Use the same workspace and repository identity in the recorder, API, and dashboard.
 
-Мониторы сравнивают фактические попытки с учётом доступных метаданных окружения. Пользовательские метки образа, seed и внешних сервисов описывают условия. Настройка этих условий выполняется в тестовой инфраструктуре. Порядок коллекции и фактическое планирование workers — разные данные. Карантин меняет решение проверки после выполнения. Записанные исходы сохраняются.
+Monitors compare recorded attempts using available provenance. Image, seed, and external-service labels describe conditions that the test infrastructure controls. Collection order and worker scheduling describe different stages of a run. Quarantine changes how an outcome is treated by the post-execution gate. The source record of that outcome remains available.
 
-[Мониторы и условия сопоставимости](https://github.com/Artem7898/flakydetector/blob/main/docs/MONITORS.md) · [Жизненный цикл карантина](https://github.com/Artem7898/flakydetector/blob/main/docs/QUARANTINE.md) · [[CLI и данные выполнения|CLI-and-Runtime]]
+[Monitors and comparability](https://github.com/Artem7898/flakydetector/blob/main/docs/MONITORS.md) · [Quarantine lifecycle](https://github.com/Artem7898/flakydetector/blob/main/docs/QUARANTINE.md) · [[CLI and runtime evidence|CLI-and-Runtime]]

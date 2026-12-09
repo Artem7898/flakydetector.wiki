@@ -1,12 +1,13 @@
-**FlakyDetector 0.2.2**
+**FlakyDetector 0.2.3**
 
-- [[Главная|Home]]
-- [[Быстрый старт|Quick-Start]]
-- [[Архитектура|Architecture]]
-- [[CLI и данные выполнения|CLI-and-Runtime]]
-- [[Справочник API|API]]
-- [[Эксплуатация|Operations]]
-- [[Безопасность и данные|Security-and-Data]]
-- [[Разработка и CI|Development-and-CI]]
+- [Home](Home)
+- [Quick start](Quick-Start)
+- [Architecture](Architecture)
+- [CLI and runtime evidence](CLI-and-Runtime)
+- [HTTP API](API)
+- [Operations](Operations)
+- [Security and data](Security-and-Data)
+- [Development and CI](Development-and-CI)
+- [Security audit](Security-Audit)
 
-- [[Security audit and dependency refresh|Security-Audit]]
+[Russian documentation](RU-Home)

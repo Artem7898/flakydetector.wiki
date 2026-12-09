@@ -1,88 +1,94 @@
-# Безопасность и жизненный цикл данных
+# Security and data lifecycle
 
-FlakyDetector поддерживает доверенную локальную работу и один workspace на экземпляр в защищённом общем развёртывании. Для независимых зон доверия выделяйте отдельные экземпляры, учётные записи, базы и сетевые политики. Дочерний процесс ограничивает ресурсы и сохраняет файловые и сетевые права пользователя сервиса. [Эксплуатация](Operations) · [Граница безопасности в репозитории](https://github.com/Artem7898/flakydetector/blob/main/SECURITY.md)
+[Читать по-русски](RU-Security-and-Data)
 
-## Профили доступа
+FlakyDetector supports trusted local use and one workspace per hardened shared deployment. Allocate a separate instance, service account, database, and network policy to each trust domain. The analysis worker enforces resource limits and retains the filesystem and network permissions of the service user. [Operations](Operations) · [Repository security policy](https://github.com/Artem7898/flakydetector/blob/main/SECURITY.md)
 
-| Профиль | Поведение |
+## Access profiles
+
+| Profile | Behavior |
 | --- | --- |
-| `local` | Лаунчер по умолчанию слушает `127.0.0.1`. Проверяются фактический адрес клиента и loopback Host. При отсутствии настроенных токенов локальный оператор получает полный доступ к workspace `local`. При наличии токенов их предъявление обязательно и для локальных запросов к `/api/v1`. |
-| `shared` | Требует явно разрешённой удалённой привязки и учётных данных. Сервер проверяет разрешения токена в workspace. Все разрешения одного экземпляра могут относиться только к одному workspace. Для соединений за пределами локальной машины используйте TLS-терминатор с ограничениями запросов. |
+| `local` | The launcher binds to `127.0.0.1` by default. The API checks the actual peer address and loopback Host. Without configured credentials, a loopback operator has full access to `local`. If credentials are configured, every actual protected request requires a token. |
+| `shared` | Requires explicit opt-in and credentials. Each token grants specific permissions in its workspace. All configured credentials in one shared instance must belong to the same workspace. Use a TLS ingress with request limits for off-host access. |
 
-`FLAKY_API_TOKEN` — один операторский токен с полным доступом к `local`. Для CI предпочтителен отдельный токен с `events:write`. Совмещение операторского токена и файла разрешений допустимо при общей области `local`. Чтобы выбрать иной workspace общего экземпляра, используйте только файл разрешений с соответствующим workspace.
+`FLAKY_API_TOKEN` grants full operator access in the `local` workspace. Assign a separate `events:write` token for CI. Use different token values for the operator and each scoped grant. Startup rejects reuse of the operator token in the credential file. To serve a workspace other than `local`, use a credential file for that workspace and leave the operator environment variable unset.
 
-### Файл разрешений
+The local Host and peer policy applies to API preflight. Shared browser access uses explicit allowed origins. A preflight response authorizes browser request metadata. The actual API call must authenticate with a token and carry the required workspace permission. [API authentication](API)
 
-`FLAKY_CREDENTIALS_FILE` или `--credentials-file` указывает на JSON-массив со следующей структурой. Замените заполнители на разные SHA-256 хеши случайных токенов в виде 64 строчных шестнадцатеричных символов. Значения токенов храните отдельно от хешей. Используйте токены из криптографического генератора, например `secrets.token_urlsafe(32)`.
+### Credential file
+
+`FLAKY_CREDENTIALS_FILE` or `--credentials-file` points to a JSON array of grants. Replace the placeholders below with distinct 64-character lowercase hexadecimal SHA-256 digests of random tokens. Generate high-entropy tokens with a cryptographic generator such as `secrets.token_urlsafe(32)` and store the raw tokens separately from the digests.
 
 ```json
 [
   {
     "subject": "ci-recorder",
-    "sha256": "<хеш токена рекордера>",
+    "sha256": "<recorder token digest>",
     "workspaces": ["local"],
     "scopes": ["events:write"]
   },
   {
     "subject": "reviewer",
-    "sha256": "<хеш токена ревьюера>",
+    "sha256": "<reviewer token digest>",
     "workspaces": ["local"],
     "scopes": ["analyze", "findings:read", "events:read", "export"]
   }
 ]
 ```
 
-| Разрешение | Действие |
+| Permission | Action |
 | --- | --- |
-| `analyze`, `findings:read` | Запрос статического анализа и чтение находок. Для анализа нужны оба. |
-| `source:read` | Просмотр исходников при включённой серверной политике. Дополняет разрешения анализа или экспорта. |
-| `export` | Экспорт результата анализа. |
-| `events:write` | Импорт событий рекордера. |
-| `events:read` | История, мониторы, метрики, список и аудит карантина. |
-| `quarantine:write` | Создание, продление и отзыв исключений. |
-| `lifecycle:write` | Добавление событий жизненного цикла находок. |
+| `analyze`, `findings:read` | Both are required to request static analysis and receive its findings. |
+| `source:read` | Grants source access with the server source policy enabled and the relevant analysis or export permissions. |
+| `export` | Export an analysis result. |
+| `events:write` | Ingest recorder events. |
+| `events:read` | Read history, monitors, metrics, and quarantine entries and audit. |
+| `quarantine:write` | Create, renew, or revoke a quarantine exception. |
+| `lifecycle:write` | Append finding lifecycle events. An independent review attestation requires a verified offline workflow. |
 
-Ограничьте чтение файла разрешений пользователем сервиса. Обновляйте файл при ротации токенов и перезапускайте сервер, который считывает разрешения при создании приложения. Клиент передаёт токен заголовком `Authorization`. Поле токена в панели держит значение в памяти текущей страницы. Панель предоставляет доступ по токену, а управление пользователями, выдача токенов и OIDC остаются задачей инфраструктуры. [Контракты маршрутов](API)
+Restrict the credential file to the service account. Restart after rotating credentials so the server reads the updated grants. The dashboard keeps its bearer token in the memory of the current page. Token issuance, identity management, and OIDC are handled outside the application. [Route permissions](API)
 
-## Исходники и аналитические результаты
+## Source and analysis data
 
-1. HTTP-анализ читает Python и ZIP как входные данные. Загруженный код и pytest collection через этот путь не запускаются.
-2. Обычный ответ содержит метаданные и находки. Снимки исходников, содержимое фрагментов и строки лога скрыты по умолчанию. Применяйте правила обращения с чувствительными данными также к путям, `nodeid`, хешам и идентификаторам.
-3. Для выдачи отредактированного текста серверу нужен `FLAKY_SOURCE_MODE=redacted` или `--source-mode redacted`. Клиент запрашивает `include_source=true` с разрешением `source:read`. Метка `source_access` сообщает, был ли доступ предоставлен.
-4. Срок подписанного HMAC-разрешения по умолчанию 300 секунд. Оно связано с содержимым ответа и пользователем. Истечение срока, изменение содержимого, смена пользователя или перезапуск сервера требуют нового анализа.
-5. Для JSON-выгрузки отредактированного текста клиент подтверждает экспорт отдельным флагом и предоставляет полную неизменённую копию ответа с исходным разрешением. Экспорт без исходников доступен по умолчанию. Истечение срока доступа не удаляет уже скачанные файлы или содержимое буфера обмена.
+1. HTTP analysis parses uploaded Python and ZIP files as data. It does not run the uploaded code or pytest collection.
+2. Normal responses include findings and metadata. Source snapshots, snippet content, and raw log lines are disabled by default. Treat paths, `nodeid` values, hashes, and identifiers as potentially sensitive.
+3. To return redacted text, enable `FLAKY_SOURCE_MODE=redacted` or `--source-mode redacted` and send `include_source=true` with `source:read`. The `source_access` field reports the outcome.
+4. The source view grant is signed with HMAC and expires after 300 seconds by default. It binds the issuing credential, subject, workspace, response content, and expiration. Reanalyze after expiration, credential rotation, or a server restart.
+5. Source-bearing JSON export requires the same credential, `export` and `source:read`, an unchanged analysis response with its grant, and explicit confirmation. Ordinary JSON and SARIF exports omit source. Expiry controls future server exports. Previously downloaded files and clipboard contents remain with the client.
 
-Редактор маскирует распространённые секреты в присваиваниях, токены, пароли в URL и PEM-ключи. Он работает по известным шаблонам. Дополнительные функции можно задать через `Settings.redactors`. Ошибка такой функции блокирует выдачу результата. Хеш снимка относится к оригиналу файла. Текст, который видит клиент в режиме `redacted`, может иметь другой хеш.
+Redaction masks recognizable assignment secrets, tokens, URL passwords, and PEM private keys. It uses known patterns and supports additional rules via `Settings.redactors`. A hook failure withholds the response. A snapshot hash identifies the original file, so the returned redacted text can have a different hash.
 
-API помечает ответы `Cache-Control: no-store` и скрывает присланные значения при ошибке схемы. Ограничьте журналирование тел запросов и ответов на прокси, в APM и в браузерных средствах сбора ошибок. Хранилище исходников для shared-режима не предусмотрено. [Форматы ответа и выгрузки](API)
+Analysis workers return results over a bounded anonymous pipe. They omit full snapshots when source views are disabled. The service has no shared source repository. API responses use `Cache-Control: no-store`, and request validation errors omit submitted field values. Configure ingress, monitoring, and error reporting to keep request and response bodies out of infrastructure logs. [Response and export contracts](API)
 
-## Ограничения входных данных
+## Input and worker limits
 
-| Ресурс | Лимит по умолчанию |
+| Resource | Default limit |
 | --- | --- |
-| Python-файл | 1 000 000 байт |
-| ZIP в сжатом виде | 10 000 000 байт |
-| Суммарный заявленный размер ZIP после распаковки | 20 000 000 байт |
-| Содержимое ZIP | 500 элементов без каталогов и 1 000 элементов всего |
-| Соотношение размеров сжатия ZIP | Не более 100 |
-| Путь | Глубина до 24, длина до 512 |
-| AST | До 50 000 узлов |
-| Процессы анализа | До двух параллельно. На процесс доступны 20 секунд CPU, 30 секунд времени и 1 024 МиБ адресного пространства. |
+| Python file | 1,000,000 bytes |
+| Compressed ZIP | 10,000,000 bytes |
+| Declared total expanded ZIP size | 20,000,000 bytes |
+| ZIP members | 500 non-directory members and 1,000 entries total |
+| ZIP compression ratio | At most 100 |
+| Repository path | Depth of 24 and length of 512 |
+| AST | Up to 50,000 nodes per file |
+| Body-bearing requests | Four concurrent requests per API process, with 30 seconds to receive each body |
+| Analysis workers | Two per API process. Each worker has 20 seconds of CPU time, 30 seconds of wall-clock time, and 1,024 MiB of address space. |
+| Stored execution history | 256 KiB per new serialized event and 4 MB of stored JSON per page |
 
-Пути нормализуются в NFC. Абсолютные пути, выход из каталога, символические ссылки и дубликаты нормализованных путей отклоняются. ZIP обрабатывается в памяти дочернего процесса. Вложенные архивы рекурсивно не сканируются. На Linux процесс получает отдельный временный каталог и минимальное окружение. При отмене или таймауте супервизор завершает группу процессов.
+The archive reader normalizes paths to Unicode NFC and rejects absolute paths, traversal, symbolic links, and duplicates after normalization. It reads selected ZIP members in memory inside the analysis worker and does not recursively scan nested archives. Linux workers use private temporary directories and a minimal environment. The supervisor terminates the process group on cancellation or when the deadline expires.
 
-Настройте ограничения параллельных соединений, размера и времени загрузки на входном прокси. Для общих экземпляров ограничивайте доступ процесса к файловой системе и сети средствами контейнера или платформы. Проверяйте предельные нагрузки отдельно для своего контура. [Развёртывание](Operations)
+Configure rate, concurrency, byte, and slow-upload limits at ingress. Restrict the worker's filesystem and network with the runtime's deployment controls and verify load behavior on your workload. [Deployment](Operations)
 
-## Хранение событий и политика удаления
+## Execution data retention
 
-| Данные | Хранение и доступ |
+| Data | Storage and access |
 | --- | --- |
-| События исполнения | SQLite, ключ идемпотентности `workspace + event_id`. HTTP-импорт новых событий сохраняет метаданные без traceback. Локальный рекордер может хранить отредактированные трассировки. |
-| Выгрузки событий | CLI-экспорт и отправка `upload` опускают traceback. Чтение истории через HTTP скрывает сохранённый traceback для токена без `source:read`. Проверьте чувствительность идентификаторов и дополнительных полей. |
-| Прежние фазовые журналы | Хранятся отдельно от нового компонента событий. Требуют собственной политики удаления и резервного копирования. |
-| Карантин и lifecycle | Записи и аудит хранятся отдельно от записей исполнения. Удаление старых событий их не затрагивает. |
-| Резервные копии и выгрузки | Управляются инфраструктурой. Назначьте сроки хранения, доступ и проверяемую процедуру удаления. |
+| Execution events | SQLite with `workspace + event_id` as the idempotency key. HTTP imports omit new tracebacks. The local recorder may retain redacted traces. New database files are created with owner-only permissions. Existing files keep their permissions. |
+| Event exports | CLI export and upload both omit tracebacks. HTTP history withholds previously stored tracebacks unless the caller has `source:read`. Handle identifiers and extra metadata according to your data policy. |
+| Legacy phase trails | Stored separately from the current event component. Apply separate backup and retention policies. |
+| Quarantine and lifecycle | Governance records and audit entries remain in their respective tables when old execution events are pruned. |
+| Backups and exports | Infrastructure owns storage, access, retention, and verified deletion. |
 
-Планировщик очистки не входит в поставку. Команда `flakydetector-evidence … prune --retention-days 30` удаляет старые события и записи идемпотентности во всём указанном workspace. Обязательный параметр CLI `--repo` не ограничивает область очистки. Настройте планировщик под учётной записью с доступом к БД после проверки политики на копии. История фаз, аудит, резервные копии и уже выгруженные данные обслуживаются отдельно. [Хранение и восстановление](Operations) · [CLI и runtime](CLI-and-Runtime)
+Schedule retention through your platform. `flakydetector-evidence … prune --retention-days 30` removes old execution events and their idempotency records across the specified workspace. The required CLI `--repo` argument does not limit pruning to that repository. Test retention on a backup and maintain separate policies for legacy trails, audit records, backups, and exported copies. [Backup and recovery](Operations) · [CLI and runtime](CLI-and-Runtime)
 
-Об уязвимостях сообщайте по закрытому каналу, указанному в политике репозитория. Исключите из публичных задач токены, журналы клиентов и исходники. [Политика безопасности](https://github.com/Artem7898/flakydetector/blob/main/SECURITY.md) · [Главная](Home)
+Report suspected vulnerabilities privately through the repository's security policy. Keep tokens, customer logs, and uploaded code out of public issues. [Security reporting policy](https://github.com/Artem7898/flakydetector/blob/main/SECURITY.md) · [Security audit](Security-Audit) · [Home](Home)

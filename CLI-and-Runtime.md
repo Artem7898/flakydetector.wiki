@@ -1,49 +1,51 @@
-# CLI и данные выполнения
+# CLI and runtime evidence
 
-Команда `flakydetector` читает Python-файл, каталог или ZIP и формирует статический отчёт. Команда `flakydetector-evidence` работает с событиями, которые плагин записал во время реальных запусков pytest. Выполняйте команды из корня проекта или передавайте абсолютные пути.
+[Русская версия](RU-CLI-and-Runtime)
 
-## Статический анализ
+Use `flakydetector` to analyze a Python file, a directory, or a ZIP archive. Use `flakydetector-evidence` to work with events captured during pytest runs. Run the commands from the project root or pass absolute paths. This page covers FlakyDetector 0.2.3.
+
+## Static analysis
 
 ```bash
 uv run --frozen flakydetector tests --project-root . --isolated \
   --format sarif --output artifacts/flakydetector.sarif --fail-on high
 ```
 
-| Параметр | Назначение |
+| Option | Purpose |
 | --- | --- |
-| `--project-root DIR` | Корень относительных путей в отчёте. Цель анализа должна находиться внутри него. |
-| `--isolated` | Запускает анализ в отдельном завершаемом процессе на Linux. |
-| `--format text\|json\|sarif` | Задаёт формат. По умолчанию выводится текст. SARIF не содержит исходный код. |
-| `--output FILE` | Записывает отчёт в файл. Без параметра используется стандартный вывод. |
-| `--fail-on none\|low\|medium\|high\|critical` | Задаёт порог политики. Значение по умолчанию `high`. |
-| `--use-ml`, `--model FILE` | Запрашивают оценку совместимой модели и позволяют указать её путь. Статические правила доступны без модели. |
-| `--include-source --confirm-source` | Явно разрешают включение редактированного исходника там, где это поддерживает формат. |
-| `--summary FILE`, `--github-annotations` | Формируют Markdown-сводку и аннотации для CI. |
+| `--project-root DIR` | Sets the root for paths in the report. The scan target must be inside it. |
+| `--isolated` | Runs the analysis in a separate Linux process with time and resource limits. |
+| `--format text\|json\|sarif` | Selects the output format. Text is the default. SARIF contains findings and location metadata, with source content omitted. |
+| `--output FILE` | Writes the report to a file. The default output is stdout. |
+| `--fail-on none\|low\|medium\|high\|critical` | Sets the policy threshold. The default is `high`. |
+| `--use-ml`, `--model FILE` | Requests scoring with a compatible model and optionally selects the model file. Static rules also work without a model. |
+| `--include-source --confirm-source` | Explicitly requests redacted source in formats that support it. |
+| `--summary FILE`, `--github-annotations` | Writes a Markdown summary and emits annotations for CI, respectively. |
 
-Код выхода `0` означает, что анализ завершён и политика пройдена. Код `1` означает нарушение порога. Код `2` означает ошибку анализа, неполный результат или некорректную настройку. При `--fail-on none` неполный анализ по-прежнему возвращает `2`. При разборе находки сверяйте `rule_id`, точное место, уверенность правила и связанные тесты. [Каталог правил](https://github.com/Artem7898/flakydetector/blob/main/docs/RULES.md)
+Exit code `0` means the scan completed and passed the policy. Code `1` means a finding met or exceeded the blocking threshold. Code `2` indicates an incomplete scan, invalid configuration, or an execution error. `--fail-on none` disables the severity threshold while preserving errors for incomplete analysis. When reviewing a finding, inspect its `rule_id`, location, confidence, and associated tests. [Rule catalog](https://github.com/Artem7898/flakydetector/blob/main/docs/RULES.md)
 
-## Сравнение с baseline
+## Comparing against a baseline
 
-Создайте baseline из проверенного базового коммита и сохраните его в месте, которое автор PR не может изменить. Сохраняйте тот же корень проекта и область сканирования на обеих сторонах сравнения.
+Create a baseline from a reviewed base commit and store it where the pull request author cannot modify it. Use the same project root and scan scope on both sides of the comparison.
 
 ```bash
-# В проверенном базовом checkout
+# In the reviewed base checkout
 BASE_SHA=$(git rev-parse HEAD)
 uv run --frozen flakydetector tests --project-root . \
   --write-baseline /tmp/flaky-baseline.json --revision "$BASE_SHA" \
   --accepted-by reliability-team --fail-on none
 
-# В checkout проверяемого изменения. BASE_SHA должен указывать на базовый коммит.
+# In the checkout under review, keep BASE_SHA set to the reviewed base commit.
 uv run --frozen flakydetector tests --project-root . \
   --baseline /tmp/flaky-baseline.json --baseline-revision "$BASE_SHA" \
   --new-only --format sarif --output artifacts/flakydetector.sarif
 ```
 
-`--new-only` ограничивает политику новыми и ухудшившимися находками. SARIF сохраняет полный отчёт. Несовпадение версии, базового коммита или области анализа считается ошибкой. Исчезновение находки считается подтверждённым только при полном сопоставимом анализе. [Описание baseline и SARIF](https://github.com/Artem7898/flakydetector/blob/main/docs/SARIF_ACTION.md)
+`--new-only` applies the threshold to new and worsened findings and retains the full report in SARIF. A baseline with a mismatched version, base revision, or scope fails validation. A finding can be marked resolved only after a complete, comparable scan. [Baseline and SARIF guide](https://github.com/Artem7898/flakydetector/blob/main/docs/SARIF_ACTION.md)
 
-## Запись событий pytest
+## Recording pytest events
 
-Подключайте recorder только к наборам тестов, запуск которых разрешён. Плагин включается флагом `--flaky-trail`. Для сопоставления запусков задайте репозиторий, workspace, идентификатор конфигурации сервисов, образа и набора seed.
+Enable the recorder with `--flaky-trail` for test suites you are authorized to run. Specify the same repository and workspace across runs, and record identifiers for the service configuration, runner image, and seed set to support comparisons.
 
 ```bash
 uv run --frozen pytest tests --flaky-trail \
@@ -56,16 +58,20 @@ uv run --frozen flakydetector-evidence --db /tmp/flaky-events.db \
   --workspace local --repo owner/project report --output /tmp/flaky-runtime.json
 ```
 
-Идентификаторы описывают условия, которые вы обеспечили. Они не устанавливают seed, не сбрасывают состояние базы и не фиксируют часы. Мониторы учитывают совместимость provenance и полноту событий. Сравнивайте первый и окончательный исходы, номер попытки, версии исходников и условия запуска. [Контракты мониторов](https://github.com/Artem7898/flakydetector/blob/main/docs/MONITORS.md)
+These identifiers describe conditions that you control separately. Configure seeds, database state, and clock behavior before starting the run. Monitors use the recorded provenance and require complete events for comparisons. When comparing attempts, check the first and final outcomes, attempt number, source revisions, and run conditions. [Monitor contracts](https://github.com/Artem7898/flakydetector/blob/main/docs/MONITORS.md)
 
-| Подкоманда `flakydetector-evidence` | Назначение |
+| `flakydetector-evidence` subcommand | Purpose |
 | --- | --- |
-| `run --env-id ID --image ID --seed-id ID -- <pytest args>` | Запускает доверенные тесты, записывает уникальный запуск и рассчитывает решение по исходам. |
-| `report [--output FILE] [--policy FILE]` | Строит отчёт с наблюдениями, попытками и метриками. При наличии политики показывает решение по порогам. |
-| `export --output FILE` | Постранично экспортирует JSONL без traceback. |
-| `ingest FILE` | Загружает JSONL в локальную SQLite, учитывая дубликаты. |
-| `upload --url URL` | Передаёт события в API. Для удалённого сервера требуются HTTPS, `--allow-remote` и токен в `FLAKY_API_TOKEN`. |
-| `quarantine` | Создаёт запись для точного node ID и хеша исходника с владельцем, обоснованием, утверждением и сроком действия. |
-| `prune --retention-days DAYS` | Удаляет старые execution events текущего workspace. Укажите срок хранения перед запуском. |
+| `run --env-id ID --image ID --seed-id ID -- <pytest args>` | Runs trusted tests, records a unique run, and evaluates the observed outcomes against the quarantine policy. |
+| `report [--output FILE] [--policy FILE]` | Reports observations, attempts, and metrics. A policy file adds a threshold decision. |
+| `export --output FILE` | Exports JSONL page by page with tracebacks omitted. |
+| `ingest FILE` | Imports JSONL into local SQLite and deduplicates events by ID and content. |
+| `upload --url URL` | Sends events to the API. A remote upload requires HTTPS, `--allow-remote`, and a token in `FLAKY_API_TOKEN` or the environment variable named by `--token-env`. |
+| `quarantine` | Registers a precise node ID and source hash with an owner, reason, approval, and expiry. |
+| `prune --retention-days DAYS` | Deletes older execution events for the selected workspace. Choose the retention window before running it. |
 
-Общие параметры `--db`, `--repo` и `--workspace` указывайте **до** подкоманды. В панели выберите тот же workspace и репозиторий. При переполнении лимита replay используйте постраничный экспорт. До передачи событий проверьте, что node ID и имена параметров не раскрывают чувствительные данные. [Безопасность и данные](Security-and-Data) · [Контракт карантина](https://github.com/Artem7898/flakydetector/blob/main/docs/QUARANTINE.md)
+Pass the shared options `--db`, `--repo`, and `--workspace` **before** the subcommand. In the dashboard, select the same repository and workspace. Keep tokens and sensitive identifiers out of test names and parametrization labels before sharing reports. [Security and data](Security-and-Data) · [Quarantine policy](https://github.com/Artem7898/flakydetector/blob/main/docs/QUARANTINE.md)
+
+## Event size and replay limits
+
+The store accepts up to 256 KiB of canonical JSON per new event. A page can contain up to 10,000 events and 4 MB of stored JSON. Use the response's `next_cursor` to advance until it is null. Reporting that requires the entire history stops if either limit is exceeded. Use paged export and select a bounded offline window in that case. A legacy row above the page limit returns an error and remains intact for offline database inspection. [API reference](API)

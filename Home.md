@@ -1,29 +1,32 @@
 # FlakyDetector
 
-FlakyDetector помогает разбирать нестабильные тесты Python. Он ищет в исходном коде конструкции, которые заслуживают проверки, и собирает результаты фактических запусков pytest. Статический анализ доступен из командной строки, веб-панели и GitHub Action. Запись выполнения подключается к вашему запуску pytest.
+[[Русский|RU-Home]]
 
-## Как выбрать раздел
+FlakyDetector helps developers investigate flaky Python tests. Its static analyzer identifies code patterns worth reviewing, and its optional pytest recorder captures what happened during test runs. Use the CLI, web dashboard, or GitHub Action to run static analysis. Enable the recorder in your own pytest runs to collect execution evidence.
 
-- Установка, запуск панели и проверка API. [[Быстрый старт|Quick-Start]]
-- Компоненты приложения и обработка данных. [[Архитектура|Architecture]]
-- Автоматизация анализа, сравнение baseline и запись выполнений. [[CLI и данные выполнения|CLI-and-Runtime]]
-- Интеграция со статическим анализом и историей по HTTP. [[Справочник API|API]]
-- Развёртывание, диагностика и обновление. [[Эксплуатация|Operations]]
-- Права доступа, публикация результатов и хранение данных. [[Безопасность и данные|Security-and-Data]]
-- Изменение проекта, проверки и расследование сбоев CI. [[Разработка и CI|Development-and-CI]]
+## Find your starting point
 
-## Как интерпретировать результаты
+- Install the project, start the dashboard, or check the API. [[Quick start|Quick-Start]]
+- Follow how the application processes source code and execution events. [[Architecture|Architecture]]
+- Scan with the CLI, compare findings against a baseline, and record test executions. [[CLI and runtime evidence|CLI-and-Runtime]]
+- Integrate with the analysis and event endpoints. [[API reference|API]]
+- Deploy, diagnose, and upgrade the service. [[Operations|Operations]]
+- Configure credentials, control access to source, and manage stored data. [[Security and data|Security-and-Data]]
+- Run development checks and investigate a CI failure. [[Development and CI|Development-and-CI]]
+- Review the security fixes and their verification. [[Security audit|Security-Audit]]
 
-| Источник | Что он показывает | Где смотреть |
+## Interpret the results
+
+| Result | What it tells you | Where to find it |
 | --- | --- | --- |
-| Статический анализ | Подозрительные конструкции и связанные с ними места в коде, например фиксированная задержка или общее изменяемое состояние фикстуры | Раздел анализа в панели, отчёт CLI, SARIF |
-| События выполнения | Фазы и попытки pytest в зафиксированных условиях, включая первый результат и повторный запуск | Раздел истории в панели, `flakydetector-evidence` |
-| Гипотеза о причине | Объяснение, которое следует проверить по коду, сопоставимым запускам и состоянию окружения | Разбор теста и его зависимостей |
+| Static finding | The analyzer matched a pattern at a source location. Examples include fixed delays and mutable state shared through a fixture. | Dashboard analysis, CLI output, and SARIF |
+| Execution event | The recorder observed a pytest phase or attempt in the recorded environment. | Dashboard runtime history and `flakydetector-evidence` |
+| Cause hypothesis | A possible explanation to investigate by reviewing the code, dependencies, and comparable runs. | Test investigation and optional advisory tooling |
 
-Оценки правил и опциональной модели нельзя интерпретировать как вероятность сбоя. `no_known_risk` означает, что в проанализированных данных правила не выявили известного риска. Успешная повторная попытка подтверждает наблюдавшийся переход между исходами в конкретном запуске. Чтобы установить причину, проверьте зависимости и повторите тест в контролируемых условиях.
+The `no_known_risk` verdict means the analyzer found no supported risk pattern in the inputs it processed. Rule and model scores are uncalibrated. A test that passes on retry provides evidence of a change in outcome. To establish the cause, check its dependencies and repeat the test under controlled conditions.
 
-## Версии
+## Versions and upgrades
 
-Документация описывает приложение **0.2.2**. Контракт ответа анализа и семантика признаков имеют версию **3.0.0**. Клиент и сервер следует обновлять вместе. У событий выполнения, базы и SARIF отдельные версии. Перед обновлением сохраните резервную копию базы и конфигурации.
+This wiki covers **FlakyDetector 0.2.3**. The HTTP analysis response and feature semantics use schema **3.0.0**. Update the dashboard and API together. Runtime events, database components, and SARIF have separate version numbers. Back up the database and configuration before upgrading.
 
-[Репозиторий](https://github.com/Artem7898/flakydetector) · [Сводка возможностей](https://github.com/Artem7898/flakydetector/blob/main/docs/CAPABILITY_MATRIX.md) · [Обновление до 0.2.2](https://github.com/Artem7898/flakydetector/blob/main/docs/MIGRATION_0.2.2.md)
+[Repository](https://github.com/Artem7898/flakydetector) · [Changelog](https://github.com/Artem7898/flakydetector/blob/main/CHANGELOG.md) · [Capability matrix](https://github.com/Artem7898/flakydetector/blob/main/docs/CAPABILITY_MATRIX.md) · [Migration from earlier versions](https://github.com/Artem7898/flakydetector/blob/main/docs/MIGRATION_0.2.2.md)
